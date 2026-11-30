@@ -24,7 +24,7 @@ main(int argc, char **argv)
     printf("Welcome to Gunther!\n");
     printf("-------------------\n" RESET);
     printf("\n");
-    printf(FG_BLUE"Server running on port %s...\n"RESET,
+    printf(FG_BLUE "Server running on port %s...\n" RESET,
         port != NULL ? port : DEFAULT_PORT);
 
     return EXIT_SUCCESS;
