@@ -14,7 +14,7 @@ main(int argc, char **argv)
 {
     long int port = DEFAULT_PORT;
     struct sockaddr_in serveraddr = {0};
-    int fd;
+    int listen_fd;
     char *p;
  
     if (argc > 1) {
@@ -33,15 +33,15 @@ main(int argc, char **argv)
     serveraddr.sin_port = htons(port);
     serveraddr.sin_addr.s_addr = htonl(INADDR_ANY);
 
-    if ((fd = socket(AF_INET, SOCK_STREAM, 0)) == -1) {
+    if ((listen_fd = socket(AF_INET, SOCK_STREAM, 0)) == -1) {
         perror("socket");
         exit(EXIT_FAILURE);
     }
-    if ((bind(fd, (const struct sockaddr*)&serveraddr, sizeof(serveraddr))) == -1) {
+    if ((bind(listen_fd, (const struct sockaddr*)&serveraddr, sizeof(serveraddr))) == -1) {
         perror("bind");
         exit(EXIT_FAILURE);
     }
-    if (listen(fd, 5) == -1) {
+    if (listen(listen_fd, 5) == -1) {
         perror("listen");
         exit(EXIT_FAILURE);
     }
@@ -52,7 +52,7 @@ main(int argc, char **argv)
     fflush(stdout);
     /* temporary pause for testing */
     pause();
-    close(fd);
+    close(listen_fd);
 
     return EXIT_SUCCESS;
 }
