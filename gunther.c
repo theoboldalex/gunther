@@ -47,7 +47,7 @@ main(int argc, char **argv)
     }
 
     printf("\n");
-    printf(FG_GREEN "Server running on port %li...\n" RESET, port);
+    printf(FG_GREEN "Server listening on port %li...\n" RESET, port);
 
     fflush(stdout);
     /* temporary pause for testing */
