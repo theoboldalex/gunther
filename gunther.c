@@ -2,6 +2,9 @@
 #include <stdlib.h>
 
 #define DEFAULT_PORT "8080"
+#define FG_BLUE "\x1b[32m"
+#define FG_RED "\x1b[34m"
+#define RESET "\x1b[0m"
 
 int
 main(int argc, char **argv)
@@ -17,8 +20,11 @@ main(int argc, char **argv)
         port = argv[1];
     }
 
+    printf(FG_RED "-------------------\n");
     printf("Welcome to Gunther!\n");
-    printf("Server running on port %s\n", port != NULL ? port : DEFAULT_PORT);
+    printf("-------------------\n" RESET);
+    printf("\n");
+    printf(FG_BLUE"Server running on port %s...\n"RESET, port != NULL ? port : DEFAULT_PORT);
 
     return EXIT_SUCCESS;
 }
