@@ -8,14 +8,17 @@
 #define FG_GREEN "\x1b[32m"
 #define FG_BLUE "\x1b[34m"
 #define RESET "\x1b[0m"
+#define BYTES_MAX 8192
 
 int
 main(int argc, char **argv)
 {
+    char *p;
+    char bytes[BYTES_MAX];
+    ssize_t byteslen;
+    int listenfd, clientfd;
     long int port = DEFAULT_PORT;
     struct sockaddr_in serveraddr = {0};
-    int listen_fd;
-    char *p;
  
     if (argc > 1) {
         port = strtol(argv[1], &p, 10);
@@ -33,15 +36,15 @@ main(int argc, char **argv)
     serveraddr.sin_port = htons(port);
     serveraddr.sin_addr.s_addr = htonl(INADDR_ANY);
 
-    if ((listen_fd = socket(AF_INET, SOCK_STREAM, 0)) == -1) {
+    if ((listenfd = socket(AF_INET, SOCK_STREAM, 0)) == -1) {
         perror("socket");
         exit(EXIT_FAILURE);
     }
-    if ((bind(listen_fd, (const struct sockaddr*)&serveraddr, sizeof(serveraddr))) == -1) {
+    if ((bind(listenfd, (const struct sockaddr*)&serveraddr, sizeof(serveraddr))) == -1) {
         perror("bind");
         exit(EXIT_FAILURE);
     }
-    if (listen(listen_fd, 5) == -1) {
+    if (listen(listenfd, 5) == -1) {
         perror("listen");
         exit(EXIT_FAILURE);
     }
@@ -50,9 +53,21 @@ main(int argc, char **argv)
     printf(FG_GREEN "Server listening on port %li...\n" RESET, port);
 
     fflush(stdout);
-    /* temporary pause for testing */
-    pause();
-    close(listen_fd);
+
+    if ((clientfd = accept(listenfd, NULL, NULL)) == -1) {
+        perror("accept");
+        exit(EXIT_FAILURE);
+    }
+
+    if ((byteslen = read(clientfd, bytes, sizeof(bytes))) == -1) {
+        perror("read");
+        exit(EXIT_FAILURE);
+    }
+
+    printf("%.*s\n", (int)byteslen, bytes);
+    
+    close(clientfd);
+    close(listenfd);
 
     return EXIT_SUCCESS;
 }
