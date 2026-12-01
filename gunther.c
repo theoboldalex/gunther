@@ -1,3 +1,6 @@
+#include <errno.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -110,6 +113,7 @@ static int
 handleclient(int fd)
 {
     char bytes[BYTES_MAX];
+    char path[PATH_MAX];
     ssize_t byteslen;
     struct request req;
 
@@ -143,14 +147,36 @@ handleclient(int fd)
         return writeresponse(fd, 403, "Forbidden", "");
     }
 
-    char path[PATH_MAX];
     if (getreqpath(req.target, path, sizeof(path)) != 0) {
         return writeresponse(fd, 500, "Internal Server Error", "");
     }
 
-    if (strcmp(req.target, "/") != 0) {
+    int filefd;
+    if ((filefd = open(path, O_RDONLY)) < 0) {
+        if (errno == ENOENT || errno == ENOTDIR) {
+            return writeresponse(fd, 404, "Not Found", "");
+        } else if (errno == EACCES) {
+            return writeresponse(fd, 403, "Forbidden", "");
+        } else {
+            perror("open");
+            return writeresponse(fd, 500, "Internal Server Error", "");
+        }
+    }
+
+    struct stat st;
+    if (fstat(filefd, &st) != 0) {
+        perror("fstat");
+        close(filefd);
+        return writeresponse(fd, 500, "Internal Server Error", "");
+    }
+    if (!S_ISREG(st.st_mode)) {
+        close(filefd);
         return writeresponse(fd, 404, "Not Found", "");
     }
+
+    printf("file length: %lld\n", (long long)st.st_size);
+
+    close(filefd);
     
     return writeresponse(fd, 200, "OK", "Hello, World!");
 }
