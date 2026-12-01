@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
@@ -10,17 +11,22 @@
 #define RESET "\x1b[0m"
 #define BYTES_MAX 8192
 
+static const char res[] = "HTTP/1.1 200 OK\r\n"
+    "Content-Type: text/plain\r\n"
+    "Content-Length: %zu\r\n"
+    "Connection: close\r\n"
+    "\r\n"
+    "%s";
+
 int
 main(int argc, char **argv)
 {
-    char *p;
-    char bytes[BYTES_MAX];
-    ssize_t byteslen;
-    int listenfd, clientfd;
+    int listenfd;
     long int port = DEFAULT_PORT;
     struct sockaddr_in serveraddr = {0};
  
     if (argc > 1) {
+        char *p;
         port = strtol(argv[1], &p, 10);
         if (argc > 2 || *p != '\0' || port < 1 || port > 65535) {
             fprintf(stderr, "usage: %s [port]\n", argv[0]);
@@ -54,6 +60,13 @@ main(int argc, char **argv)
 
     fflush(stdout);
 
+    char bytes[BYTES_MAX];
+    char buf[BYTES_MAX];
+    ssize_t byteslen;
+    int clientfd, reslen;
+    const char *message = "Hello, World!\r\n";
+    size_t messagelen = strlen(message); 
+
     if ((clientfd = accept(listenfd, NULL, NULL)) == -1) {
         perror("accept");
         exit(EXIT_FAILURE);
@@ -66,6 +79,20 @@ main(int argc, char **argv)
 
     printf("%.*s\n", (int)byteslen, bytes);
     
+    if ((reslen = snprintf(buf, sizeof(buf), res, messagelen, message)) < 0 ||
+        reslen >= (int)sizeof(buf)) {
+        if (reslen < 0) {
+            perror("snprintf");
+        } else {
+            fprintf(stderr, "response too large\n");
+        }
+        exit(EXIT_FAILURE);
+    }
+    if (write(clientfd, buf, reslen) == -1) {
+        perror("write");
+        exit(EXIT_FAILURE);
+    }
+
     close(clientfd);
     close(listenfd);
 
