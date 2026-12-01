@@ -18,10 +18,50 @@ static const char res[] = "HTTP/1.1 200 OK\r\n"
     "\r\n"
     "%s";
 
+static int
+handleclient(int fd)
+{
+    char bytes[BYTES_MAX];
+    char buf[BYTES_MAX];
+    int reslen;
+    ssize_t byteslen;
+    const char *message = "Hello, World!\r\n";
+
+    size_t messagelen = strlen(message); 
+    if ((byteslen = read(fd, bytes, sizeof(bytes))) <= 0) {
+        if (byteslen == -1) {
+            perror("read");
+        } else {
+            fprintf(stderr, "connection closed\n");
+        }
+        return -1;
+    }
+
+    printf("%.*s\n", (int)byteslen, bytes);
+    fflush(stdout);
+    
+    if ((reslen = snprintf(buf, sizeof(buf), res, messagelen, message)) < 0 ||
+        reslen >= (int)sizeof(buf)) {
+        if (reslen < 0) {
+            perror("snprintf");
+        } else {
+            fprintf(stderr, "response too large\n");
+        }
+        return -1;
+    }
+    if (write(fd, buf, reslen) == -1) {
+        perror("write");
+        return -1;
+    }
+
+    return 0;
+}
+
 int
 main(int argc, char **argv)
 {
     int listenfd;
+    int optval = 1;
     long int port = DEFAULT_PORT;
     struct sockaddr_in serveraddr = {0};
  
@@ -46,6 +86,10 @@ main(int argc, char **argv)
         perror("socket");
         exit(EXIT_FAILURE);
     }
+    if (setsockopt(listenfd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof(optval)) == -1) {
+        perror("setsockopt");
+        exit(EXIT_FAILURE);
+    }
     if ((bind(listenfd, (const struct sockaddr*)&serveraddr, sizeof(serveraddr))) == -1) {
         perror("bind");
         exit(EXIT_FAILURE);
@@ -60,41 +104,17 @@ main(int argc, char **argv)
 
     fflush(stdout);
 
-    char bytes[BYTES_MAX];
-    char buf[BYTES_MAX];
-    ssize_t byteslen;
-    int clientfd, reslen;
-    const char *message = "Hello, World!\r\n";
-    size_t messagelen = strlen(message); 
-
-    if ((clientfd = accept(listenfd, NULL, NULL)) == -1) {
-        perror("accept");
-        exit(EXIT_FAILURE);
-    }
-
-    if ((byteslen = read(clientfd, bytes, sizeof(bytes))) == -1) {
-        perror("read");
-        exit(EXIT_FAILURE);
-    }
-
-    printf("%.*s\n", (int)byteslen, bytes);
-    
-    if ((reslen = snprintf(buf, sizeof(buf), res, messagelen, message)) < 0 ||
-        reslen >= (int)sizeof(buf)) {
-        if (reslen < 0) {
-            perror("snprintf");
-        } else {
-            fprintf(stderr, "response too large\n");
+    for (;;) {
+        int clientfd;
+        if ((clientfd = accept(listenfd, NULL, NULL)) == -1) {
+            perror("accept");
+            continue;
         }
-        exit(EXIT_FAILURE);
-    }
-    if (write(clientfd, buf, reslen) == -1) {
-        perror("write");
-        exit(EXIT_FAILURE);
-    }
 
-    close(clientfd);
-    close(listenfd);
+        handleclient(clientfd);
+
+        close(clientfd);
+    }
 
     return EXIT_SUCCESS;
 }
