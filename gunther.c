@@ -1,3 +1,5 @@
+#include <limits.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +12,7 @@
 #define FG_BLUE "\x1b[34m"
 #define RESET "\x1b[0m"
 #define BYTES_MAX 8192
+#define DOCROOT "public"
 
 static const char res[] = "HTTP/1.1 %d %s\r\n"
     "Content-Type: text/plain\r\n"
@@ -71,9 +74,31 @@ parserequest(char *buf, struct request *r)
     }
     *sp2 = '\0';
 
+    char *query = strchr(sp1 + 1, '?');
+    if (query) {
+        *query = '\0';
+    }
+
     r->method = buf;
     r->target = sp1 + 1;
     r->version = sp2 + 1;
+
+    return 0;
+}
+
+static int
+getreqpath(const char *t, char *outbuf, size_t bufsize)
+{
+    int len;
+    if ((len = snprintf(outbuf, bufsize, "%s%s", DOCROOT, t)) < 0 ||
+        len >= (int)bufsize) {
+        if (len < 0) {
+            perror("snprintf");
+        } else {
+            fprintf(stderr, "path too long\n");
+        }
+        return -1;
+    }
 
     return 0;
 }
@@ -109,6 +134,15 @@ handleclient(int fd)
     if (strcmp(req.version, "HTTP/1.0") != 0 &&
         strcmp(req.version, "HTTP/1.1") != 0) {
         return writeresponse(fd, 505, "HTTP Version Not Supported", "");
+    }
+
+    if (strstr(req.target, "..")) {
+        return writeresponse(fd, 403, "Forbidden", "");
+    }
+
+    char path[PATH_MAX];
+    if (getreqpath(req.target, path, sizeof(path)) != 0) {
+        return writeresponse(fd, 500, "Internal Server Error", "");
     }
 
     if (strcmp(req.target, "/") != 0) {

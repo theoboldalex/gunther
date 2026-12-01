@@ -1,0 +1,3 @@
+The pointer is null
+But still I dereferenced it
+Segmentation Fault   
