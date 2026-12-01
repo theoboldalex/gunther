@@ -11,36 +11,27 @@
 #define RESET "\x1b[0m"
 #define BYTES_MAX 8192
 
-static const char res[] = "HTTP/1.1 200 OK\r\n"
+static const char res[] = "HTTP/1.1 %d %s\r\n"
     "Content-Type: text/plain\r\n"
     "Content-Length: %zu\r\n"
     "Connection: close\r\n"
     "\r\n"
     "%s";
 
+struct request {
+    const char *method;
+    const char *target;
+    const char *version;
+};
+
 static int
-handleclient(int fd)
+writeresponse(int fd, int code, const char *reason, const char *body)
 {
-    char bytes[BYTES_MAX];
     char buf[BYTES_MAX];
     int reslen;
-    ssize_t byteslen;
-    const char *message = "Hello, World!\r\n";
+    size_t bodylen = strlen(body); 
 
-    size_t messagelen = strlen(message); 
-    if ((byteslen = read(fd, bytes, sizeof(bytes))) <= 0) {
-        if (byteslen == -1) {
-            perror("read");
-        } else {
-            fprintf(stderr, "connection closed\n");
-        }
-        return -1;
-    }
-
-    printf("%.*s\n", (int)byteslen, bytes);
-    fflush(stdout);
-    
-    if ((reslen = snprintf(buf, sizeof(buf), res, messagelen, message)) < 0 ||
+    if ((reslen = snprintf(buf, sizeof(buf), res, code, reason, bodylen, body)) < 0 ||
         reslen >= (int)sizeof(buf)) {
         if (reslen < 0) {
             perror("snprintf");
@@ -54,7 +45,77 @@ handleclient(int fd)
         return -1;
     }
 
+    printf("%d %s\n", code, reason);
+
     return 0;
+}
+
+static int
+parserequest(char *buf, struct request *r)
+{
+    char *eol = strstr(buf, "\r\n");
+    if (!eol) {
+        return -1;
+    }
+    *eol = '\0';
+
+    char *sp1 = strchr(buf, ' ');
+    if (!sp1) {
+        return -1;
+    }
+    *sp1 = '\0';
+
+    char *sp2 = strchr(sp1 + 1, ' ');
+    if (!sp2) {
+        return -1;
+    }
+    *sp2 = '\0';
+
+    r->method = buf;
+    r->target = sp1 + 1;
+    r->version = sp2 + 1;
+
+    return 0;
+}
+
+static int
+handleclient(int fd)
+{
+    char bytes[BYTES_MAX];
+    ssize_t byteslen;
+    struct request req;
+
+    if ((byteslen = read(fd, bytes, sizeof(bytes) - 1)) <= 0) {
+        if (byteslen == -1) {
+            perror("read");
+        } else {
+            fprintf(stderr, "connection closed\n");
+        }
+        return -1;
+    }
+
+    bytes[byteslen] = '\0';
+
+    if (parserequest(bytes, &req) != 0 || req.target[0] != '/') {
+        printf("bad request\n");
+        return writeresponse(fd, 400, "Bad Request", "");
+    }
+    printf("%s %s\n", req.method, req.target);
+
+    if (strcmp(req.method, "GET") != 0) {
+        return writeresponse(fd, 501, "Not Implemented", "");
+    }
+
+    if (strcmp(req.version, "HTTP/1.0") != 0 &&
+        strcmp(req.version, "HTTP/1.1") != 0) {
+        return writeresponse(fd, 505, "HTTP Version Not Supported", "");
+    }
+
+    if (strcmp(req.target, "/") != 0) {
+        return writeresponse(fd, 404, "Not Found", "");
+    }
+    
+    return writeresponse(fd, 200, "OK", "Hello, World!");
 }
 
 int
@@ -64,6 +125,8 @@ main(int argc, char **argv)
     int optval = 1;
     long int port = DEFAULT_PORT;
     struct sockaddr_in serveraddr = {0};
+
+    setvbuf(stdout, NULL, _IOLBF, 0);
  
     if (argc > 1) {
         char *p;
@@ -76,7 +139,7 @@ main(int argc, char **argv)
 
     printf(FG_BLUE "-------------------\n");
     printf("Welcome to Gunther!\n");
-    printf("-------------------\n" RESET);
+    printf("-------------------" RESET "\n");
 
     serveraddr.sin_family = AF_INET;
     serveraddr.sin_port = htons(port);
@@ -100,9 +163,7 @@ main(int argc, char **argv)
     }
 
     printf("\n");
-    printf(FG_GREEN "Server listening on port %li...\n" RESET, port);
-
-    fflush(stdout);
+    printf(FG_GREEN "Server listening on port %li..." RESET "\n", port);
 
     for (;;) {
         int clientfd;
