@@ -1,5 +1,4 @@
 #include <limits.h>
-#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -89,10 +88,14 @@ parserequest(char *buf, struct request *r)
 static int
 getreqpath(const char *t, char *outbuf, size_t bufsize)
 {
-    int len;
-    if ((len = snprintf(outbuf, bufsize, "%s%s", DOCROOT, t)) < 0 ||
-        len >= (int)bufsize) {
-        if (len < 0) {
+    int slen;
+    int tlen = strlen(t);
+    /* t is never empty: caller ensures it starts with '/' */
+    const char *index = t[tlen - 1] == '/' ? "index.html" : "";
+
+    if ((slen = snprintf(outbuf, bufsize, "%s%s%s", DOCROOT, t, index)) < 0 ||
+        slen >= (int)bufsize) {
+        if (slen < 0) {
             perror("snprintf");
         } else {
             fprintf(stderr, "path too long\n");
