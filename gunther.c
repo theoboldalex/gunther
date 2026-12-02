@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <stddef.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -20,8 +21,7 @@ static const char res[] = "HTTP/1.1 %d %s\r\n"
     "Content-Type: text/plain\r\n"
     "Content-Length: %zu\r\n"
     "Connection: close\r\n"
-    "\r\n"
-    "%s";
+    "\r\n";
 
 struct request {
     const char *method;
@@ -30,13 +30,12 @@ struct request {
 };
 
 static int
-writeresponse(int fd, int code, const char *reason, const char *body)
+wresheader(int fd, int code, const char *reason, size_t contentlen)
 {
     char buf[BYTES_MAX];
     int reslen;
-    size_t bodylen = strlen(body); 
 
-    if ((reslen = snprintf(buf, sizeof(buf), res, code, reason, bodylen, body)) < 0 ||
+    if ((reslen = snprintf(buf, sizeof(buf), res, code, reason, contentlen)) < 0 ||
         reslen >= (int)sizeof(buf)) {
         if (reslen < 0) {
             perror("snprintf");
@@ -51,6 +50,23 @@ writeresponse(int fd, int code, const char *reason, const char *body)
     }
 
     printf("%d %s\n", code, reason);
+
+    return 0;
+}
+
+static int
+writeresponse(int fd, int code, const char *reason, const char *body)
+{
+    size_t bodylen = strlen(body); 
+
+    if (wresheader(fd, code, reason, bodylen) != 0) {
+        return -1;
+    }
+
+    if (write(fd, body, bodylen) == -1) {
+        perror("write");
+        return -1;
+    }
 
     return 0;
 }
