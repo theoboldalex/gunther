@@ -18,16 +18,12 @@
 #define FG_GREEN "\x1b[32m"
 #define FG_BLUE "\x1b[34m"
 #define RESET "\x1b[0m"
-#define BYTES_MAX 8192
+#define REQUEST_MAX 8192
+#define HEADER_MAX 512
+#define CHUNK_SIZE 65536
 #define DOCROOT "public"
 #define ERROR_CONTENT_TYPE "text/plain; charset=utf-8"
 #define DEFAULT_CONTENT_TYPE "application/octet-stream"
-
-static const char responseheadertemplate[] = "HTTP/1.1 %d %s\r\n"
-    "Content-Type: %s\r\n"
-    "Content-Length: %zu\r\n"
-    "Connection: close\r\n"
-    "\r\n";
 
 struct request {
     const char *method;
@@ -112,16 +108,21 @@ getstatus(enum status code)
 static int
 writeresponseheader(int fd, enum status code, const char *contenttype, size_t contentlen)
 {
-    char buf[BYTES_MAX];
+    char buf[HEADER_MAX];
     int responselen;
     const struct responsestatus *s;
+    static const char fmt[] = "HTTP/1.1 %d %s\r\n"
+        "Content-Type: %s\r\n"
+        "Content-Length: %zu\r\n"
+        "Connection: close\r\n"
+        "\r\n";
 
     if ((s = getstatus(code)) == NULL) {
         fprintf(stderr, "unknown status %d, sending %d\n", code, STATUS_SERVER_ERROR);
         s = getstatus(STATUS_SERVER_ERROR);
     }
 
-    if ((responselen = snprintf(buf, sizeof(buf), responseheadertemplate, s->code, s->reason, contenttype, contentlen)) < 0 ||
+    if ((responselen = snprintf(buf, sizeof(buf), fmt, s->code, s->reason, contenttype, contentlen)) < 0 ||
         responselen >= (int)sizeof(buf)) {
         if (responselen < 0) {
             perror("snprintf");
@@ -149,7 +150,7 @@ writeerrorforcode(int fd, enum status code)
 static int
 writeresponsebody(int filefd, int clientfd)
 {
-    char buf[BYTES_MAX];
+    char buf[CHUNK_SIZE];
     ssize_t bytesread;
     while ((bytesread = read(filefd, buf, sizeof(buf))) > 0) {
         /* shortcut: potential for partial writes */
@@ -223,7 +224,7 @@ getrequestpath(const char *target, char *outbuf, size_t bufsize)
 static int
 handleclient(int fd)
 {
-    char bytes[BYTES_MAX];
+    char bytes[REQUEST_MAX];
     char path[PATH_MAX];
     ssize_t byteslen;
     struct request req;
