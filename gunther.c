@@ -1,11 +1,13 @@
 #include <errno.h>
 #include <signal.h>
+#include <stddef.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
@@ -16,9 +18,12 @@
 #define RESET "\x1b[0m"
 #define BYTES_MAX 8192
 #define DOCROOT "public"
+#define ERROR_CONTENT_TYPE "text/plain; charset=utf-8"
+#define DEFAULT_CONTENT_TYPE "application/octet-stream"
+#define ARR_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
 static const char res[] = "HTTP/1.1 %d %s\r\n"
-    "Content-Type: text/plain\r\n"
+    "Content-Type: %s\r\n"
     "Content-Length: %zu\r\n"
     "Connection: close\r\n"
     "\r\n";
@@ -29,13 +34,49 @@ struct request {
     const char *version;
 };
 
+struct mimetype {
+    const char *fext;
+    const char *ctype;
+};
+
+static const struct mimetype mimetypes[] = {
+    {"html", "text/html; charset=utf-8"},
+    {"css", "text/css; charset=utf-8"},
+    {"js", "text/javascript; charset=utf-8"},
+    {"json", "application/json"},
+    {"txt", "text/plain; charset=utf-8"},
+    {"png", "image/png"},
+    {"jpg", "image/jpeg"},
+    {"jpeg", "image/jpeg"},
+    {"svg", "image/svg+xml"},
+    {"ico", "image/x-icon"},
+};
+
+static const char *
+getctype(const char *t)
+{
+    const char *ext = strrchr(t, '.');
+    if (!ext) {
+        return DEFAULT_CONTENT_TYPE;
+    }
+    ext += 1;
+
+    for (size_t i = 0; i < ARR_LEN(mimetypes); i++) {
+        if (strcasecmp(mimetypes[i].fext, ext) == 0) {
+            return mimetypes[i].ctype;
+        }
+    }
+
+    return DEFAULT_CONTENT_TYPE;
+}
+
 static int
-wresheader(int fd, int code, const char *reason, size_t contentlen)
+wresheader(int fd, int code, const char *reason, const char *contenttype, size_t contentlen)
 {
     char buf[BYTES_MAX];
     int reslen;
 
-    if ((reslen = snprintf(buf, sizeof(buf), res, code, reason, contentlen)) < 0 ||
+    if ((reslen = snprintf(buf, sizeof(buf), res, code, reason, contenttype, contentlen)) < 0 ||
         reslen >= (int)sizeof(buf)) {
         if (reslen < 0) {
             perror("snprintf");
@@ -149,36 +190,36 @@ handleclient(int fd)
 
     if (parserequest(bytes, &req) != 0 || req.target[0] != '/') {
         printf("bad request\n");
-        return wresheader(fd, 400, "Bad Request", 0);
+        return wresheader(fd, 400, "Bad Request", ERROR_CONTENT_TYPE, 0);
     }
     printf("%s %s\n", req.method, req.target);
 
     if (strcmp(req.method, "GET") != 0) {
-        return wresheader(fd, 501, "Not Implemented", 0);
+        return wresheader(fd, 501, "Not Implemented", ERROR_CONTENT_TYPE, 0);
     }
 
     if (strcmp(req.version, "HTTP/1.0") != 0 &&
         strcmp(req.version, "HTTP/1.1") != 0) {
-        return wresheader(fd, 505, "HTTP Version Not Supported", 0);
+        return wresheader(fd, 505, "HTTP Version Not Supported", ERROR_CONTENT_TYPE, 0);
     }
 
     if (strstr(req.target, "..")) {
-        return wresheader(fd, 403, "Forbidden", 0);
+        return wresheader(fd, 403, "Forbidden", ERROR_CONTENT_TYPE, 0);
     }
 
     if (getreqpath(req.target, path, sizeof(path)) != 0) {
-        return wresheader(fd, 500, "Internal Server Error", 0);
+        return wresheader(fd, 500, "Internal Server Error", ERROR_CONTENT_TYPE, 0);
     }
 
     int filefd;
     if ((filefd = open(path, O_RDONLY)) < 0) {
         if (errno == ENOENT || errno == ENOTDIR) {
-            return wresheader(fd, 404, "Not Found", 0);
+            return wresheader(fd, 404, "Not Found", ERROR_CONTENT_TYPE, 0);
         } else if (errno == EACCES) {
-            return wresheader(fd, 403, "Forbidden", 0);
+            return wresheader(fd, 403, "Forbidden", ERROR_CONTENT_TYPE, 0);
         } else {
             perror("open");
-            return wresheader(fd, 500, "Internal Server Error", 0);
+            return wresheader(fd, 500, "Internal Server Error", ERROR_CONTENT_TYPE, 0);
         }
     }
 
@@ -186,14 +227,14 @@ handleclient(int fd)
     if (fstat(filefd, &st) != 0) {
         perror("fstat");
         close(filefd);
-        return wresheader(fd, 500, "Internal Server Error", 0);
+        return wresheader(fd, 500, "Internal Server Error", ERROR_CONTENT_TYPE, 0);
     }
     if (!S_ISREG(st.st_mode)) {
         close(filefd);
-        return wresheader(fd, 404, "Not Found", 0);
+        return wresheader(fd, 404, "Not Found", ERROR_CONTENT_TYPE, 0);
     }
 
-    if (wresheader(fd, 200, "OK", (size_t)st.st_size) != 0) {
+    if (wresheader(fd, 200, "OK", getctype(path), (size_t)st.st_size) != 0) {
         close(filefd);
         return -1;
     }
