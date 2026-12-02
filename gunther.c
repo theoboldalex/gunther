@@ -1,5 +1,5 @@
 #include <errno.h>
-#include <stddef.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -50,6 +50,26 @@ wresheader(int fd, int code, const char *reason, size_t contentlen)
     }
 
     printf("%d %s\n", code, reason);
+
+    return 0;
+}
+
+static int
+wresbody(int filefd, int clientfd)
+{
+    char buf[BYTES_MAX];
+    ssize_t bytesread;
+    while ((bytesread = read(filefd, buf, sizeof(buf))) > 0) {
+        /* shortcut: potential for partial writes */
+        if (write(clientfd, buf, bytesread) == -1) {
+            perror("write");
+            return -1;
+        }
+    }
+    if (bytesread == -1) {
+        perror("read");
+        return -1;
+    }
 
     return 0;
 }
@@ -190,11 +210,15 @@ handleclient(int fd)
         return writeresponse(fd, 404, "Not Found", "");
     }
 
-    printf("file length: %lld\n", (long long)st.st_size);
+    if (wresheader(fd, 200, "OK", (size_t)st.st_size) != 0) {
+        close(filefd);
+        return -1;
+    }
 
+    int rc = wresbody(filefd, fd);
     close(filefd);
-    
-    return writeresponse(fd, 200, "OK", "Hello, World!");
+
+    return rc;
 }
 
 int
@@ -205,6 +229,7 @@ main(int argc, char **argv)
     long int port = DEFAULT_PORT;
     struct sockaddr_in serveraddr = {0};
 
+    signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, NULL, _IOLBF, 0);
  
     if (argc > 1) {
