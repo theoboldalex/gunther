@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#define ARR_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #define DEFAULT_PORT 8080
 #define FG_GREEN "\x1b[32m"
 #define FG_BLUE "\x1b[34m"
@@ -20,7 +21,6 @@
 #define DOCROOT "public"
 #define ERROR_CONTENT_TYPE "text/plain; charset=utf-8"
 #define DEFAULT_CONTENT_TYPE "application/octet-stream"
-#define ARR_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #define BAD_REQUEST 400
 #define FORBIDDEN 403
 #define NOT_FOUND 404
