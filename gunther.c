@@ -75,23 +75,6 @@ wresbody(int filefd, int clientfd)
 }
 
 static int
-writeresponse(int fd, int code, const char *reason, const char *body)
-{
-    size_t bodylen = strlen(body); 
-
-    if (wresheader(fd, code, reason, bodylen) != 0) {
-        return -1;
-    }
-
-    if (write(fd, body, bodylen) == -1) {
-        perror("write");
-        return -1;
-    }
-
-    return 0;
-}
-
-static int
 parserequest(char *buf, struct request *r)
 {
     char *eol = strstr(buf, "\r\n");
@@ -166,36 +149,36 @@ handleclient(int fd)
 
     if (parserequest(bytes, &req) != 0 || req.target[0] != '/') {
         printf("bad request\n");
-        return writeresponse(fd, 400, "Bad Request", "");
+        return wresheader(fd, 400, "Bad Request", 0);
     }
     printf("%s %s\n", req.method, req.target);
 
     if (strcmp(req.method, "GET") != 0) {
-        return writeresponse(fd, 501, "Not Implemented", "");
+        return wresheader(fd, 501, "Not Implemented", 0);
     }
 
     if (strcmp(req.version, "HTTP/1.0") != 0 &&
         strcmp(req.version, "HTTP/1.1") != 0) {
-        return writeresponse(fd, 505, "HTTP Version Not Supported", "");
+        return wresheader(fd, 505, "HTTP Version Not Supported", 0);
     }
 
     if (strstr(req.target, "..")) {
-        return writeresponse(fd, 403, "Forbidden", "");
+        return wresheader(fd, 403, "Forbidden", 0);
     }
 
     if (getreqpath(req.target, path, sizeof(path)) != 0) {
-        return writeresponse(fd, 500, "Internal Server Error", "");
+        return wresheader(fd, 500, "Internal Server Error", 0);
     }
 
     int filefd;
     if ((filefd = open(path, O_RDONLY)) < 0) {
         if (errno == ENOENT || errno == ENOTDIR) {
-            return writeresponse(fd, 404, "Not Found", "");
+            return wresheader(fd, 404, "Not Found", 0);
         } else if (errno == EACCES) {
-            return writeresponse(fd, 403, "Forbidden", "");
+            return wresheader(fd, 403, "Forbidden", 0);
         } else {
             perror("open");
-            return writeresponse(fd, 500, "Internal Server Error", "");
+            return wresheader(fd, 500, "Internal Server Error", 0);
         }
     }
 
@@ -203,11 +186,11 @@ handleclient(int fd)
     if (fstat(filefd, &st) != 0) {
         perror("fstat");
         close(filefd);
-        return writeresponse(fd, 500, "Internal Server Error", "");
+        return wresheader(fd, 500, "Internal Server Error", 0);
     }
     if (!S_ISREG(st.st_mode)) {
         close(filefd);
-        return writeresponse(fd, 404, "Not Found", "");
+        return wresheader(fd, 404, "Not Found", 0);
     }
 
     if (wresheader(fd, 200, "OK", (size_t)st.st_size) != 0) {
