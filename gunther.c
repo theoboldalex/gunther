@@ -14,6 +14,7 @@
 
 #define ARR_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #define DEFAULT_PORT 8080
+#define BACKLOG 64
 #define FG_GREEN "\x1b[32m"
 #define FG_BLUE "\x1b[34m"
 #define RESET "\x1b[0m"
@@ -21,12 +22,6 @@
 #define DOCROOT "public"
 #define ERROR_CONTENT_TYPE "text/plain; charset=utf-8"
 #define DEFAULT_CONTENT_TYPE "application/octet-stream"
-#define BAD_REQUEST 400
-#define FORBIDDEN 403
-#define NOT_FOUND 404
-#define SERVER_ERROR 500
-#define NOT_IMPLEMENTED 501
-#define NOT_SUPPORTED 505
 
 static const char responseheadertemplate[] = "HTTP/1.1 %d %s\r\n"
     "Content-Type: %s\r\n"
@@ -58,24 +53,36 @@ static const struct mimetype mimetypes[] = {
     {"ico", "image/x-icon"},
 };
 
+enum status {
+    STATUS_OK = 200,
+    STATUS_BAD_REQUEST = 400,
+    STATUS_FORBIDDEN = 403,
+    STATUS_NOT_FOUND = 404,
+    STATUS_SERVER_ERROR = 500,
+    STATUS_NOT_IMPLEMENTED = 501,
+    STATUS_VERSION_NOT_SUPPORTED = 505
+};
+
 struct responsestatus {
-    int code;
+    enum status code;
     const char *reason;
 };
 
-static const struct responsestatus errorstatuses[] = {
-    {BAD_REQUEST, "Bad Request"},
-    {FORBIDDEN, "Forbidden"},
-    {NOT_FOUND, "Not Found"},
-    {SERVER_ERROR, "Internal Server Error"},
-    {NOT_IMPLEMENTED, "Not Implemented"},
-    {NOT_SUPPORTED, "HTTP Version Not Supported"}
+/* 500 Server Error is always required as a fallback status. DO NOT REMOVE */
+static const struct responsestatus statuses[] = {
+    {STATUS_OK, "OK"},
+    {STATUS_BAD_REQUEST, "Bad Request"},
+    {STATUS_FORBIDDEN, "Forbidden"},
+    {STATUS_NOT_FOUND, "Not Found"},
+    {STATUS_SERVER_ERROR, "Internal Server Error"},
+    {STATUS_NOT_IMPLEMENTED, "Not Implemented"},
+    {STATUS_VERSION_NOT_SUPPORTED, "HTTP Version Not Supported"}
 };
 
 static const char *
-getcontenttype(const char *t)
+getcontenttype(const char *path)
 {
-    const char *ext = strrchr(t, '.');
+    const char *ext = strrchr(path, '.');
     if (!ext) {
         return DEFAULT_CONTENT_TYPE;
     }
@@ -90,13 +97,31 @@ getcontenttype(const char *t)
     return DEFAULT_CONTENT_TYPE;
 }
 
+static const struct responsestatus *
+getstatus(enum status code)
+{
+    for (size_t i = 0; i < ARR_LEN(statuses); i++) {
+        if (statuses[i].code == code) {
+            return &statuses[i];
+        }
+    }
+
+    return NULL;
+}
+
 static int
-writeresponseheader(int fd, struct responsestatus status, const char *contenttype, size_t contentlen)
+writeresponseheader(int fd, enum status code, const char *contenttype, size_t contentlen)
 {
     char buf[BYTES_MAX];
     int responselen;
+    const struct responsestatus *s;
 
-    if ((responselen = snprintf(buf, sizeof(buf), responseheadertemplate, status.code, status.reason, contenttype, contentlen)) < 0 ||
+    if ((s = getstatus(code)) == NULL) {
+        fprintf(stderr, "unknown status %d, sending %d\n", code, STATUS_SERVER_ERROR);
+        s = getstatus(STATUS_SERVER_ERROR);
+    }
+
+    if ((responselen = snprintf(buf, sizeof(buf), responseheadertemplate, s->code, s->reason, contenttype, contentlen)) < 0 ||
         responselen >= (int)sizeof(buf)) {
         if (responselen < 0) {
             perror("snprintf");
@@ -110,21 +135,15 @@ writeresponseheader(int fd, struct responsestatus status, const char *contenttyp
         return -1;
     }
 
-    printf("%d %s\n", status.code, status.reason);
+    printf("%d %s\n", s->code, s->reason);
 
     return 0;
 }
 
 static int
-writeerrorforcode(int fd, int code)
+writeerrorforcode(int fd, enum status code)
 {
-    for (size_t i = 0; i < ARR_LEN(errorstatuses); i++) {
-        if (errorstatuses[i].code == code) {
-            return writeresponseheader(fd, errorstatuses[i], ERROR_CONTENT_TYPE, 0);
-        }
-    }
-
-    return -1;
+    return writeresponseheader(fd, code, ERROR_CONTENT_TYPE, 0);
 }
 
 static int
@@ -185,7 +204,7 @@ getrequestpath(const char *target, char *outbuf, size_t bufsize)
 {
     int pathlen;
 
-    /* t is never empty: caller ensures it starts with '/' */
+    /* target is never empty: caller ensures it starts with '/' */
     const char *index = target[strlen(target) - 1] == '/' ? "index.html" : "";
 
     if ((pathlen = snprintf(outbuf, bufsize, "%s%s%s", DOCROOT, target, index)) < 0 ||
@@ -222,36 +241,36 @@ handleclient(int fd)
 
     if (parserequest(bytes, &req) != 0 || req.target[0] != '/') {
         printf("bad request\n");
-        return writeerrorforcode(fd, BAD_REQUEST);
+        return writeerrorforcode(fd, STATUS_BAD_REQUEST);
     }
     printf("%s %s\n", req.method, req.target);
 
     if (strcmp(req.method, "GET") != 0) {
-        return writeerrorforcode(fd, NOT_IMPLEMENTED);
+        return writeerrorforcode(fd, STATUS_NOT_IMPLEMENTED);
     }
 
     if (strcmp(req.version, "HTTP/1.0") != 0 &&
         strcmp(req.version, "HTTP/1.1") != 0) {
-        return writeerrorforcode(fd, NOT_SUPPORTED);
+        return writeerrorforcode(fd, STATUS_VERSION_NOT_SUPPORTED);
     }
 
     if (strstr(req.target, "..")) {
-        return writeerrorforcode(fd, FORBIDDEN);
+        return writeerrorforcode(fd, STATUS_FORBIDDEN);
     }
 
     if (getrequestpath(req.target, path, sizeof(path)) != 0) {
-        return writeerrorforcode(fd, SERVER_ERROR);
+        return writeerrorforcode(fd, STATUS_SERVER_ERROR);
     }
 
     int filefd;
     if ((filefd = open(path, O_RDONLY)) < 0) {
         if (errno == ENOENT || errno == ENOTDIR) {
-            return writeerrorforcode(fd, NOT_FOUND);
+            return writeerrorforcode(fd, STATUS_NOT_FOUND);
         } else if (errno == EACCES) {
-            return writeerrorforcode(fd, FORBIDDEN);
+            return writeerrorforcode(fd, STATUS_FORBIDDEN);
         } else {
             perror("open");
-            return writeerrorforcode(fd, SERVER_ERROR);
+            return writeerrorforcode(fd, STATUS_SERVER_ERROR);
         }
     }
 
@@ -259,14 +278,14 @@ handleclient(int fd)
     if (fstat(filefd, &st) != 0) {
         perror("fstat");
         close(filefd);
-        return writeerrorforcode(fd, SERVER_ERROR);
+        return writeerrorforcode(fd, STATUS_SERVER_ERROR);
     }
     if (!S_ISREG(st.st_mode)) {
         close(filefd);
-        return writeerrorforcode(fd, NOT_FOUND);
+        return writeerrorforcode(fd, STATUS_NOT_FOUND);
     }
 
-    if (writeresponseheader(fd, (struct responsestatus){200, "OK"}, getcontenttype(path), (size_t)st.st_size) != 0) {
+    if (writeresponseheader(fd, STATUS_OK, getcontenttype(path), (size_t)st.st_size) != 0) {
         close(filefd);
         return -1;
     }
@@ -317,7 +336,7 @@ main(int argc, char **argv)
         perror("bind");
         exit(EXIT_FAILURE);
     }
-    if (listen(listenfd, 5) == -1) {
+    if (listen(listenfd, BACKLOG) == -1) {
         perror("listen");
         exit(EXIT_FAILURE);
     }
