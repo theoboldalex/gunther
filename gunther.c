@@ -317,10 +317,6 @@ main(int argc, char **argv)
         }
     }
 
-    printf(FG_BLUE "-------------------\n");
-    printf("Welcome to Gunther!\n");
-    printf("-------------------" RESET "\n");
-
     serveraddr.sin_family = AF_INET;
     serveraddr.sin_port = htons(port);
     serveraddr.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -342,8 +338,22 @@ main(int argc, char **argv)
         exit(EXIT_FAILURE);
     }
 
-    printf("\n");
-    printf(FG_GREEN "Server listening on port %li..." RESET "\n", port);
+    int colour = isatty(STDOUT_FILENO) && !getenv("NO_COLOR");
+    static const char message[] = "%s"
+        "-------------------\n"
+        "Welcome to Gunther!\n"
+        "-------------------"
+        "%s"
+        "\n\n"
+        "%s"
+        "Server listening on port %li..."
+        "%s"
+        "\n";
+    const char *bannercolour = colour ? FG_BLUE : "";
+    const char *reset = colour ? RESET : "";
+    const char *listeningcolour = colour ? FG_GREEN : "";
+
+    printf(message, bannercolour, reset, listeningcolour, port, reset);
 
     for (;;) {
         int clientfd;
