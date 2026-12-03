@@ -106,7 +106,7 @@ getstatus(enum status code)
 }
 
 static int
-writeresponseheader(int fd, enum status code, const char *contenttype, size_t contentlen)
+sendhead(int clientfd, enum status code, const char *contenttype, size_t contentlen)
 {
     char buf[HEADER_MAX];
     int responselen;
@@ -131,7 +131,7 @@ writeresponseheader(int fd, enum status code, const char *contenttype, size_t co
         }
         return -1;
     }
-    if (write(fd, buf, responselen) == -1) {
+    if (write(clientfd, buf, responselen) == -1) {
         perror("write");
         return -1;
     }
@@ -142,13 +142,7 @@ writeresponseheader(int fd, enum status code, const char *contenttype, size_t co
 }
 
 static int
-writeerrorforcode(int fd, enum status code)
-{
-    return writeresponseheader(fd, code, ERROR_CONTENT_TYPE, 0);
-}
-
-static int
-writeresponsebody(int filefd, int clientfd)
+sendbody(int clientfd, int filefd)
 {
     char buf[CHUNK_SIZE];
     ssize_t bytesread;
@@ -165,6 +159,12 @@ writeresponsebody(int filefd, int clientfd)
     }
 
     return 0;
+}
+
+static int
+senderror(int clientfd, enum status code)
+{
+    return sendhead(clientfd, code, ERROR_CONTENT_TYPE, 0);
 }
 
 static int
@@ -222,14 +222,14 @@ getrequestpath(const char *target, char *outbuf, size_t bufsize)
 }
 
 static int
-handleclient(int fd)
+handleclient(int clientfd)
 {
     char bytes[REQUEST_MAX];
     char path[PATH_MAX];
     ssize_t byteslen;
     struct request req;
 
-    if ((byteslen = read(fd, bytes, sizeof(bytes) - 1)) <= 0) {
+    if ((byteslen = read(clientfd, bytes, sizeof(bytes) - 1)) <= 0) {
         if (byteslen == -1) {
             perror("read");
         } else {
@@ -242,36 +242,36 @@ handleclient(int fd)
 
     if (parserequest(bytes, &req) != 0 || req.target[0] != '/') {
         printf("bad request\n");
-        return writeerrorforcode(fd, STATUS_BAD_REQUEST);
+        return senderror(clientfd, STATUS_BAD_REQUEST);
     }
     printf("%s %s\n", req.method, req.target);
 
     if (strcmp(req.method, "GET") != 0) {
-        return writeerrorforcode(fd, STATUS_NOT_IMPLEMENTED);
+        return senderror(clientfd, STATUS_NOT_IMPLEMENTED);
     }
 
     if (strcmp(req.version, "HTTP/1.0") != 0 &&
         strcmp(req.version, "HTTP/1.1") != 0) {
-        return writeerrorforcode(fd, STATUS_VERSION_NOT_SUPPORTED);
+        return senderror(clientfd, STATUS_VERSION_NOT_SUPPORTED);
     }
 
     if (strstr(req.target, "..")) {
-        return writeerrorforcode(fd, STATUS_FORBIDDEN);
+        return senderror(clientfd, STATUS_FORBIDDEN);
     }
 
     if (getrequestpath(req.target, path, sizeof(path)) != 0) {
-        return writeerrorforcode(fd, STATUS_SERVER_ERROR);
+        return senderror(clientfd, STATUS_SERVER_ERROR);
     }
 
     int filefd;
     if ((filefd = open(path, O_RDONLY)) < 0) {
         if (errno == ENOENT || errno == ENOTDIR) {
-            return writeerrorforcode(fd, STATUS_NOT_FOUND);
+            return senderror(clientfd, STATUS_NOT_FOUND);
         } else if (errno == EACCES) {
-            return writeerrorforcode(fd, STATUS_FORBIDDEN);
+            return senderror(clientfd, STATUS_FORBIDDEN);
         } else {
             perror("open");
-            return writeerrorforcode(fd, STATUS_SERVER_ERROR);
+            return senderror(clientfd, STATUS_SERVER_ERROR);
         }
     }
 
@@ -279,19 +279,19 @@ handleclient(int fd)
     if (fstat(filefd, &st) != 0) {
         perror("fstat");
         close(filefd);
-        return writeerrorforcode(fd, STATUS_SERVER_ERROR);
+        return senderror(clientfd, STATUS_SERVER_ERROR);
     }
     if (!S_ISREG(st.st_mode)) {
         close(filefd);
-        return writeerrorforcode(fd, STATUS_NOT_FOUND);
+        return senderror(clientfd, STATUS_NOT_FOUND);
     }
 
-    if (writeresponseheader(fd, STATUS_OK, getcontenttype(path), (size_t)st.st_size) != 0) {
+    if (sendhead(clientfd, STATUS_OK, getcontenttype(path), (size_t)st.st_size) != 0) {
         close(filefd);
         return -1;
     }
 
-    int rc = writeresponsebody(filefd, fd);
+    int rc = sendbody(clientfd, filefd);
     close(filefd);
 
     return rc;
