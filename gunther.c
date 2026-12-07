@@ -106,6 +106,27 @@ getstatus(enum status code)
 }
 
 static int
+sendall(int clientfd, const char *bytes, size_t byteslen)
+{
+    ssize_t written;
+    while (byteslen != 0) {
+        if ((written = write(clientfd, bytes, byteslen)) == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            perror("write");
+            return -1;
+        }
+
+        bytes += (size_t)written;
+        byteslen -= (size_t)written;
+    }
+
+    return 0;
+}
+
+static int
 sendhead(int clientfd, enum status code, const char *contenttype, size_t contentlen)
 {
     char buf[HEADER_MAX];
@@ -131,8 +152,7 @@ sendhead(int clientfd, enum status code, const char *contenttype, size_t content
         }
         return -1;
     }
-    if (write(clientfd, buf, responselen) == -1) {
-        perror("write");
+    if (sendall(clientfd, buf, responselen) == -1) {
         return -1;
     }
 
@@ -147,9 +167,7 @@ sendbody(int clientfd, int filefd)
     char buf[CHUNK_SIZE];
     ssize_t bytesread;
     while ((bytesread = read(filefd, buf, sizeof(buf))) > 0) {
-        /* shortcut: potential for partial writes */
-        if (write(clientfd, buf, bytesread) == -1) {
-            perror("write");
+        if (sendall(clientfd, buf, bytesread) == -1) {
             return -1;
         }
     }
@@ -307,7 +325,7 @@ main(int argc, char **argv)
 
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, NULL, _IOLBF, 0);
- 
+
     if (argc > 1) {
         char *p;
         port = strtol(argv[1], &p, 10);
