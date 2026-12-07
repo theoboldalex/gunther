@@ -54,9 +54,16 @@ enum status {
     STATUS_BAD_REQUEST = 400,
     STATUS_FORBIDDEN = 403,
     STATUS_NOT_FOUND = 404,
+    STATUS_HEADER_TOO_LARGE = 431,
     STATUS_SERVER_ERROR = 500,
     STATUS_NOT_IMPLEMENTED = 501,
     STATUS_VERSION_NOT_SUPPORTED = 505
+};
+
+enum requestcode {
+    REQ_OK = 0,
+    REQ_ERR = -1,
+    REQ_TOO_LONG = -2
 };
 
 struct responsestatus {
@@ -70,6 +77,7 @@ static const struct responsestatus statuses[] = {
     {STATUS_BAD_REQUEST, "Bad Request"},
     {STATUS_FORBIDDEN, "Forbidden"},
     {STATUS_NOT_FOUND, "Not Found"},
+    {STATUS_HEADER_TOO_LARGE, "Request Header Fields Too Large"},
     {STATUS_SERVER_ERROR, "Internal Server Error"},
     {STATUS_NOT_IMPLEMENTED, "Not Implemented"},
     {STATUS_VERSION_NOT_SUPPORTED, "HTTP Version Not Supported"}
@@ -239,24 +247,50 @@ getrequestpath(const char *target, char *outbuf, size_t bufsize)
     return 0;
 }
 
+static enum requestcode
+readrequest(int clientfd, char *buf, size_t bufsize)
+{
+    ssize_t byteslen;
+    size_t total = 0;
+
+    buf[0] = '\0';
+    do {
+        if (total >= bufsize - 1) {
+            return REQ_TOO_LONG;
+        }
+
+        if ((byteslen = read(clientfd, buf + total, bufsize - 1 - total)) <= 0) {
+            if (byteslen == -1) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                perror("read");
+            } else {
+                fprintf(stderr, "connection closed\n");
+            }
+            return REQ_ERR;
+        }
+        total += byteslen;
+        buf[total] = '\0';
+    } while (!strstr(buf, "\r\n\r\n"));
+
+    return REQ_OK;
+}
+
 static int
 handleclient(int clientfd)
 {
     char bytes[REQUEST_MAX];
     char path[PATH_MAX];
-    ssize_t byteslen;
     struct request req;
 
-    if ((byteslen = read(clientfd, bytes, sizeof(bytes) - 1)) <= 0) {
-        if (byteslen == -1) {
-            perror("read");
-        } else {
-            fprintf(stderr, "connection closed\n");
+    enum requestcode reqcode;
+    if ((reqcode = readrequest(clientfd, bytes, sizeof(bytes))) != REQ_OK) {
+        if (reqcode == REQ_TOO_LONG) {
+            return senderror(clientfd, STATUS_HEADER_TOO_LARGE);
         }
         return -1;
     }
-
-    bytes[byteslen] = '\0';
 
     if (parserequest(bytes, &req) != 0 || req.target[0] != '/') {
         printf("bad request\n");
