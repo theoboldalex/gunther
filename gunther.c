@@ -10,6 +10,7 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #define ARR_LEN(a) (sizeof(a) / sizeof((a)[0]))
@@ -24,6 +25,7 @@
 #define DOCROOT "public"
 #define ERROR_CONTENT_TYPE "text/plain; charset=utf-8"
 #define DEFAULT_CONTENT_TYPE "application/octet-stream"
+#define CLIENT_TIMEOUT 10
 
 struct request {
     const char *method;
@@ -54,6 +56,7 @@ enum status {
     STATUS_BAD_REQUEST = 400,
     STATUS_FORBIDDEN = 403,
     STATUS_NOT_FOUND = 404,
+    STATUS_REQ_TIMEOUT = 408,
     STATUS_HEADER_TOO_LARGE = 431,
     STATUS_SERVER_ERROR = 500,
     STATUS_NOT_IMPLEMENTED = 501,
@@ -63,7 +66,8 @@ enum status {
 enum requestcode {
     REQ_OK = 0,
     REQ_ERR = -1,
-    REQ_TOO_LONG = -2
+    REQ_TOO_LONG = -2,
+    REQ_TIMEOUT = -3
 };
 
 struct responsestatus {
@@ -77,6 +81,7 @@ static const struct responsestatus statuses[] = {
     {STATUS_BAD_REQUEST, "Bad Request"},
     {STATUS_FORBIDDEN, "Forbidden"},
     {STATUS_NOT_FOUND, "Not Found"},
+    {STATUS_REQ_TIMEOUT, "Request Timeout"},
     {STATUS_HEADER_TOO_LARGE, "Request Header Fields Too Large"},
     {STATUS_SERVER_ERROR, "Internal Server Error"},
     {STATUS_NOT_IMPLEMENTED, "Not Implemented"},
@@ -264,6 +269,9 @@ readrequest(int clientfd, char *buf, size_t bufsize)
                 if (errno == EINTR) {
                     continue;
                 }
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    return REQ_TIMEOUT;
+                }
                 perror("read");
             } else {
                 fprintf(stderr, "connection closed\n");
@@ -288,6 +296,9 @@ handleclient(int clientfd)
     if ((reqcode = readrequest(clientfd, bytes, sizeof(bytes))) != REQ_OK) {
         if (reqcode == REQ_TOO_LONG) {
             return senderror(clientfd, STATUS_HEADER_TOO_LARGE);
+        }
+        if (reqcode == REQ_TIMEOUT) {
+            return senderror(clientfd, STATUS_REQ_TIMEOUT);
         }
         return -1;
     }
@@ -407,10 +418,20 @@ main(int argc, char **argv)
 
     printf(message, bannercolour, reset, listeningcolour, port, reset);
 
+    struct timeval tv;
+    tv.tv_sec = CLIENT_TIMEOUT;
+    tv.tv_usec = 0;
+
     for (;;) {
         int clientfd;
         if ((clientfd = accept(listenfd, NULL, NULL)) == -1) {
             perror("accept");
+            continue;
+        }
+        if (setsockopt(clientfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) == -1 ||
+            setsockopt(clientfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == -1) {
+            perror("setsockopt");
+            close(clientfd);
             continue;
         }
 
