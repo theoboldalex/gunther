@@ -369,6 +369,7 @@ main(int argc, char **argv)
     struct sockaddr_in serveraddr = {0};
 
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_IGN);
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     if (argc > 1) {
@@ -435,7 +436,19 @@ main(int argc, char **argv)
             continue;
         }
 
-        handleclient(clientfd);
+        pid_t cpid;
+        if ((cpid = fork()) == -1) {
+            perror("fork");
+            close(clientfd);
+            continue;
+        }
+
+        if (cpid == 0) {
+            close(listenfd);
+            handleclient(clientfd);
+            close(clientfd);
+            exit(EXIT_SUCCESS);
+        }
 
         close(clientfd);
     }
